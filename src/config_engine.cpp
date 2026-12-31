@@ -284,8 +284,15 @@ std::unique_ptr<ConverterEngine> ConverterEngine::LoadFromFile(
         }
         d = FastDict::FromEntries(LoadOcd2Buffer(raw.data(), raw.size(), "CJK_Compatibility_Ideographs.ocd2"));
       } else {
-        std::string compatPath = ResolveFile("CJK_Compatibility_Ideographs.ocd2", dirs);
-        d = FastDict::FromEntries(LoadOcd2File(compatPath));
+        try {
+          std::string compatPath = ResolveFile("CJK_Compatibility_Ideographs.ocd2", dirs);
+          d = FastDict::FromEntries(LoadOcd2File(compatPath));
+        } catch (...) {
+          if (!options.resourceZip) throw;
+          std::string raw;
+          if (!options.resourceZip->ReadFile("CJK_Compatibility_Ideographs.ocd2", raw)) throw;
+          d = FastDict::FromEntries(LoadOcd2Buffer(raw.data(), raw.size(), "CJK_Compatibility_Ideographs.ocd2"));
+        }
       }
       if (d->ContainsNewlineInKey()) engine->normHasNewline_ = true;
       engine->normChain_.push_back(std::move(d));

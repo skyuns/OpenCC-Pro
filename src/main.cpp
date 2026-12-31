@@ -47,8 +47,8 @@ void PrintUsage(const char* prog, std::ostream& os = std::cout) {
     progName = progName.substr(slashPos + 1);
   }
   os
-      << "OpenCC Pro v" << kAppVersion << "\n"
-      << "Author: skyuns | License: Apache-2.0 (includes miniz, MIT License)\n"
+      << "\nOpenCC Pro v" << kAppVersion << "\n"
+      << "Author: skyuns | License: Apache-2.0 (includes miniz, cppjieba, MIT License)\n"
       << "Project: https://github.com/skyuns/OpenCC-Pro\n"
       << "Usage: " << progName << " [options]\n"
       << "  -c, --config <file>                  Config file (e.g. tw2s.json, or any *_jieba virtual variant or custom .json)\n"
