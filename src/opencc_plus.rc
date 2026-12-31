@@ -1,0 +1,41 @@
+#include <windows.h>
+
+#define IDI_APPICON 101
+
+IDI_APPICON ICON "opencc_plus.ico"
+1 RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,0,1,0
+ PRODUCTVERSION 0,0,1,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040404b0"
+        BEGIN
+            VALUE "CompanyName", "skyuns"
+            VALUE "FileDescription", "OpenCC Pro (High-Speed OpenCC CLI & GUI)"
+            VALUE "FileVersion", "0.0.1.0"
+            VALUE "InternalName", "opencc-pro.exe"
+            VALUE "LegalCopyright", "Apache-2.0 License"
+            VALUE "OriginalFilename", "opencc-pro.exe"
+            VALUE "ProductName", "OpenCC Pro"
+            VALUE "ProductVersion", "0.0.1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x404, 1200
+    END
+END
+
+201 RCDATA "embedded_dicts.zip"
