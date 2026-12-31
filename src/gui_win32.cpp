@@ -258,7 +258,7 @@ const UiStrings kStrZhTw = {
     L"寫入紀錄檔 (opencc-pro.log)",
     L"恢復預設", L"儲存", L"取消",
     L"副檔名警告",
-    L"偵測到可能為二進位或可執行檔的副檔名：\r\n%s\r\n轉換這類檔案可能會損壞檔案內容。確定仍要儲存嗎？",
+    L"偵測到可能為二進位或可執行檔的副檔名：\r\n%ls\r\n轉換這類檔案可能會損壞檔案內容。確定仍要儲存嗎？",
     L"關於 OpenCC Pro",
     L"• 相容官方 OpenCC 1.1.x 以上（支援 .ocd2 與舊版 .utf8 結巴詞庫）。\r\n"
     L"• 帶參數啟動走純 CLI 模式（不讀取 opencc-pro.ini）；雙擊直接開啟圖形介面。\r\n"
@@ -306,7 +306,7 @@ const UiStrings kStrZhCn = {
     L"写入记录文件 (opencc-pro.log)",
     L"恢复默认", L"保存", L"取消",
     L"扩展名警告",
-    L"检测到可能为二进制或可执行文件的扩展名：\r\n%s\r\n转换这类文件可能会损坏文件内容。确定仍要保存吗？",
+    L"检测到可能为二进制或可执行文件的扩展名：\r\n%ls\r\n转换这类文件可能会损坏文件内容。确定仍要保存吗？",
     L"关于 OpenCC Pro",
     L"• 兼容官方 OpenCC 1.1.x 以上（支持 .ocd2 与旧版 .utf8 结巴词库）。\r\n"
     L"• 带参数启动走纯 CLI 模式（不读取 opencc-pro.ini）；双击直接打开图形界面。\r\n"
@@ -337,7 +337,7 @@ const UiStrings kStrEn = {
     L"Paste or type text to convert.", L"Cleared.",
     L"Text exceeds 200 KB; live convert paused. Click Convert Now or use File Convert.", L"Load failed: ",
     {L"Simplified (s)", L"Traditional (t)", L"Taiwan (tw)", L"Hong Kong (hk)", L"Japanese (jp)", L"Small Seal (seal)"},
-    L"OpenCC data not found", L"Dict: ", L"Dict: OpenCC ",
+    L"Bundled dicts 27a9615 (2026/12/30)", L"Dict: ", L"Dict: OpenCC ",
     L"Advanced Settings (GUI only; CLI ignores .ini)",
     L"Enable extended chars (tofu-risk, T→S only)",
     L"CJK Compatibility Normalization", L"Follow JSON", L"Force On", L"Force Off",
@@ -354,7 +354,7 @@ const UiStrings kStrEn = {
     L"Write conversion log (opencc-pro.log)",
     L"Reset Defaults", L"Save", L"Cancel",
     L"Extension Warning",
-    L"Detected binary/executable extensions:\r\n%s\r\nConverting these may corrupt files. Save anyway?",
+    L"Detected binary/executable extensions:\r\n%ls\r\nConverting these may corrupt files. Save anyway?",
     L"About OpenCC Pro",
     L"• Compatible with official OpenCC 1.1.x+ (supports .ocd2 & legacy .utf8\r\n"
     L"   Jieba dicts).\r\n"
@@ -493,6 +493,7 @@ struct GuiSettings {
   std::string fileExts = ".txt,.text,.log,.md,.srt";
   std::string outFont;  // empty = default UI font
   int outFontSizeDelta = 0;  // 0, 2, 4, 6
+  std::string lastConfig;
   std::vector<std::string> mruModes;
 };
 
@@ -755,7 +756,45 @@ std::string NormalizeExtCsv(const std::string& csv) {
 }
 
 std::string GetIniPath() {
-  return g_app->exeDir + "\\opencc-pro.ini";
+  static std::string s_cachedIniPath;
+  if (!s_cachedIniPath.empty()) return s_cachedIniPath;
+
+  std::string primary = g_app->exeDir + "\\opencc-pro.ini";
+  std::wstring primaryW = Utf8ToWide(primary);
+  DWORD attrs = GetFileAttributesW(primaryW.c_str());
+  bool writable = false;
+  if (attrs != INVALID_FILE_ATTRIBUTES) {
+    HANDLE h = CreateFileW(primaryW.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+      CloseHandle(h);
+      writable = true;
+    }
+  } else {
+    std::wstring probeW = Utf8ToWide(g_app->exeDir + "\\.opencc_pro_write_test.tmp");
+    HANDLE h = CreateFileW(probeW.c_str(), GENERIC_WRITE, 0, nullptr,
+                           CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+      CloseHandle(h);
+      writable = true;
+    }
+  }
+
+  if (writable) {
+    s_cachedIniPath = primary;
+    return s_cachedIniPath;
+  }
+
+  wchar_t appData[MAX_PATH] = {};
+  if (GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) > 0) {
+    std::wstring dir = std::wstring(appData) + L"\\OpenCC-Pro";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    s_cachedIniPath = WideToUtf8(dir + L"\\opencc-pro.ini");
+    return s_cachedIniPath;
+  }
+
+  s_cachedIniPath = primary;
+  return s_cachedIniPath;
 }
 
 UiLang DetectSystemUiLang() {
@@ -821,6 +860,10 @@ void LoadGuiSettings(GuiSettings& st) {
   st.lastTab = std::clamp<int>(
       static_cast<int>(GetPrivateProfileIntW(L"UI", L"LastTab", 0, ini.c_str())), 0, 1);
 
+  wchar_t lastCfgBuf[256] = {};
+  GetPrivateProfileStringW(L"UI", L"LastConfig", L"", lastCfgBuf, 256, ini.c_str());
+  st.lastConfig = TrimAscii(WideToUtf8(lastCfgBuf));
+
   wchar_t mruBuf[512] = {};
   GetPrivateProfileStringW(L"UI", L"MruModes", L"", mruBuf, 512, ini.c_str());
   st.mruModes.clear();
@@ -864,6 +907,7 @@ void SaveGuiSettings(const GuiSettings& st) {
   putInt(L"UI", L"OutFontSizeDelta", st.outFontSizeDelta);
   putInt(L"UI", L"StartupTab", std::clamp(st.startupTab, 0, 2));
   putInt(L"UI", L"LastTab", std::clamp(st.lastTab, 0, 1));
+  WritePrivateProfileStringW(L"UI", L"LastConfig", Utf8ToWide(st.lastConfig).c_str(), ini.c_str());
 
   std::string mruCsv;
   for (size_t i = 0; i < st.mruModes.size() && i < kMruCount; ++i) {
@@ -875,19 +919,57 @@ void SaveGuiSettings(const GuiSettings& st) {
 
 void AppendLogIfEnabled(const std::string& line) {
   if (!g_app || !g_app->settings.writeLog) return;
-  std::string path = g_app->exeDir + "\\opencc-pro.log";
-  bool needBom = !IsRegularFileUtf8(path);
-  FILE* fp = OpenFileUtf8(path, "ab");
-  if (!fp) return;
-  if (needBom) std::fwrite("\xEF\xBB\xBF", 1, 3, fp);
+  constexpr size_t kMaxLogLines = 100;
+  std::string iniPath = GetIniPath();
+  size_t sep = iniPath.find_last_of("\\/");
+  std::string dir = (sep != std::string::npos) ? iniPath.substr(0, sep) : g_app->exeDir;
+  std::string path = dir + "\\opencc-pro.log";
+
+  std::vector<std::string> lines;
+  if (FILE* rf = OpenFileUtf8(path, "rb")) {
+    std::string content;
+    char buf[4096];
+    size_t n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), rf)) > 0) {
+      content.append(buf, n);
+    }
+    std::fclose(rf);
+    size_t start = 0;
+    if (content.size() >= 3 &&
+        static_cast<unsigned char>(content[0]) == 0xEF &&
+        static_cast<unsigned char>(content[1]) == 0xBB &&
+        static_cast<unsigned char>(content[2]) == 0xBF) {
+      start = 3;
+    }
+    while (start < content.size()) {
+      size_t nl = content.find('\n', start);
+      std::string row = (nl == std::string::npos)
+                            ? content.substr(start)
+                            : content.substr(start, nl - start);
+      if (!row.empty() && row.back() == '\r') row.pop_back();
+      if (!row.empty()) lines.push_back(std::move(row));
+      if (nl == std::string::npos) break;
+      start = nl + 1;
+    }
+  }
+
   SYSTEMTIME tm{};
   GetLocalTime(&tm);
   char ts[64];
   std::snprintf(ts, sizeof(ts), "[%04d-%02d-%02d %02d:%02d:%02d] ",
                 tm.wYear, tm.wMonth, tm.wDay, tm.wHour, tm.wMinute, tm.wSecond);
-  std::fwrite(ts, 1, std::strlen(ts), fp);
-  std::fwrite(line.data(), 1, line.size(), fp);
-  std::fwrite("\r\n", 1, 2, fp);
+  lines.push_back(std::string(ts) + line);
+  if (lines.size() > kMaxLogLines) {
+    lines.erase(lines.begin(), lines.begin() + static_cast<ptrdiff_t>(lines.size() - kMaxLogLines));
+  }
+
+  FILE* fp = OpenFileUtf8(path, "wb");
+  if (!fp) return;
+  std::fwrite("\xEF\xBB\xBF", 1, 3, fp);
+  for (const auto& row : lines) {
+    std::fwrite(row.data(), 1, row.size(), fp);
+    std::fwrite("\r\n", 1, 2, fp);
+  }
   std::fclose(fp);
 }
 
@@ -1129,6 +1211,7 @@ void UpdateMruButtons() {
 
 void RecordMruMode(const std::string& cfgId) {
   if (cfgId.empty()) return;
+  g_app->settings.lastConfig = cfgId;
   auto& mru = g_app->settings.mruModes;
   if (!mru.empty() && mru[0] == cfgId) {
     UpdateMruButtons();
@@ -2730,28 +2813,29 @@ void RunTextConvert(bool force) {
   wchar_t status[192];
   std::wstring szStr = FormatBytesWithCommasW(inUtf8.size()) + L" bytes ("
                        + FormatBytesCompactW(inUtf8.size()) + L")";
+  std::wstring cfgIdW = Utf8ToWide(cfgId);
   if (showCand && inUtf8.size() > kSegViewMaxBytes) {
     if (g_app->settings.uiLang == UiLang::En) {
-      swprintf(status, 192, L"Mode: %S | %s | %.2f s (Total %.2f s, Candidates >200 KB skipped)", cfgId.c_str(), szStr.c_str(), convSec, totalSec);
+      swprintf(status, 192, L"Mode: %ls | %ls | %.2f s (Total %.2f s, Candidates >200 KB skipped)", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec);
     } else if (g_app->settings.uiLang == UiLang::ZhCn) {
-      swprintf(status, 192, L"模式：%S ｜ %s ｜ 转换 %.2f 秒（含界面 %.2f 秒，超过 200 KB 略过候选字）", cfgId.c_str(), szStr.c_str(), convSec, totalSec);
+      swprintf(status, 192, L"模式：%ls ｜ %ls ｜ 转换 %.2f 秒（含界面 %.2f 秒，超过 200 KB 略过候选字）", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec);
     } else {
-      swprintf(status, 192, L"模式：%S ｜ %s ｜ 轉換 %.2f 秒（含介面 %.2f 秒，超過 200 KB 略過候選字）", cfgId.c_str(), szStr.c_str(), convSec, totalSec);
+      swprintf(status, 192, L"模式：%ls ｜ %ls ｜ 轉換 %.2f 秒（含介面 %.2f 秒，超過 200 KB 略過候選字）", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec);
     }
   } else if (showCand) {
     if (g_app->settings.uiLang == UiLang::En) {
-      swprintf(status, 192, L"Mode: %S | %s | %.2f s (Total %.2f s) | %zu candidate(s)", cfgId.c_str(), szStr.c_str(), convSec, totalSec, g_app->outCandidates.size());
+      swprintf(status, 192, L"Mode: %ls | %ls | %.2f s (Total %.2f s) | %zu candidate(s)", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec, g_app->outCandidates.size());
     } else if (g_app->settings.uiLang == UiLang::ZhCn) {
-      swprintf(status, 192, L"模式：%S ｜ %s ｜ 转换 %.2f 秒（含界面 %.2f 秒）｜ %zu 处候选字", cfgId.c_str(), szStr.c_str(), convSec, totalSec, g_app->outCandidates.size());
+      swprintf(status, 192, L"模式：%ls ｜ %ls ｜ 转换 %.2f 秒（含界面 %.2f 秒）｜ %zu 处候选字", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec, g_app->outCandidates.size());
     } else {
-      swprintf(status, 192, L"模式：%S ｜ %s ｜ 轉換 %.2f 秒（含介面 %.2f 秒）｜ %zu 處候選字", cfgId.c_str(), szStr.c_str(), convSec, totalSec, g_app->outCandidates.size());
+      swprintf(status, 192, L"模式：%ls ｜ %ls ｜ 轉換 %.2f 秒（含介面 %.2f 秒）｜ %zu 處候選字", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec, g_app->outCandidates.size());
     }
   } else if (g_app->settings.uiLang == UiLang::En) {
-    swprintf(status, 192, L"Mode: %S | %s | %.2f s (Total %.2f s)", cfgId.c_str(), szStr.c_str(), convSec, totalSec);
+    swprintf(status, 192, L"Mode: %ls | %ls | %.2f s (Total %.2f s)", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec);
   } else if (g_app->settings.uiLang == UiLang::ZhCn) {
-    swprintf(status, 192, L"模式：%S ｜ %s ｜ 转换 %.2f 秒（含界面 %.2f 秒）", cfgId.c_str(), szStr.c_str(), convSec, totalSec);
+    swprintf(status, 192, L"模式：%ls ｜ %ls ｜ 转换 %.2f 秒（含界面 %.2f 秒）", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec);
   } else {
-    swprintf(status, 192, L"模式：%S ｜ %s ｜ 轉換 %.2f 秒（含介面 %.2f 秒）", cfgId.c_str(), szStr.c_str(), convSec, totalSec);
+    swprintf(status, 192, L"模式：%ls ｜ %ls ｜ 轉換 %.2f 秒（含介面 %.2f 秒）", cfgIdW.c_str(), szStr.c_str(), convSec, totalSec);
   }
   SetWindowTextW(g_app->hLblTextStatus, status);
 }
@@ -3073,11 +3157,11 @@ void UpdateTargetFilesEditBox() {
     if (sameDir) {
       std::wstring wDir = CompactDisplayPathW(Utf8ToWide(firstDir), g_app->hEditTargetFiles);
       if (g_app->settings.uiLang == UiLang::En) {
-        swprintf(buf, 512, L"%s (%zu files selected, batch)", wDir.c_str(), targets.size());
+        swprintf(buf, 512, L"%ls (%zu files selected, batch)", wDir.c_str(), targets.size());
       } else if (g_app->settings.uiLang == UiLang::ZhCn) {
-        swprintf(buf, 512, L"%s（已选择 %zu 个文件，批量转换）", wDir.c_str(), targets.size());
+        swprintf(buf, 512, L"%ls（已选择 %zu 个文件，批量转换）", wDir.c_str(), targets.size());
       } else {
-        swprintf(buf, 512, L"%s（已選取 %zu 個檔案，批次轉換）", wDir.c_str(), targets.size());
+        swprintf(buf, 512, L"%ls（已選取 %zu 個檔案，批次轉換）", wDir.c_str(), targets.size());
       }
     } else {
       if (g_app->settings.uiLang == UiLang::En) {
@@ -3181,7 +3265,7 @@ void UpdateFileSelectionStatus() {
   wchar_t buf[320];
   if (!g_app->droppedBatchFiles.empty()) {
     if (targets.size() == 1) {
-      swprintf(buf, 320, L"%s", Utf8ToWide(BaseNameUtf8(targets[0])).c_str());
+      swprintf(buf, 320, L"%ls", Utf8ToWide(BaseNameUtf8(targets[0])).c_str());
     } else if (g_app->settings.uiLang == UiLang::En) {
       swprintf(buf, 320, L"Batch target: %zu dropped/selected file(s).", targets.size());
     } else if (g_app->settings.uiLang == UiLang::ZhCn) {
@@ -3237,6 +3321,32 @@ void ScanCurrentDirFiles() {
   std::string dir = g_app->currentDir.empty() ? g_app->exeDir : g_app->currentDir;
   if (dir.empty()) return;
   g_app->currentDir = dir;
+
+  std::set<std::string> savedSel;
+  std::string savedCaret;
+  int savedTop = static_cast<int>(SendMessageW(g_app->hListFiles, LB_GETTOPINDEX, 0, 0));
+  if (savedTop < 0) savedTop = 0;
+  int oldCount = static_cast<int>(g_app->filePaths.size());
+  if (oldCount > 0) {
+    int caretIdx = static_cast<int>(SendMessageW(g_app->hListFiles, LB_GETCARETINDEX, 0, 0));
+    if (caretIdx >= 0 && caretIdx < oldCount) {
+      savedCaret = ToLowerAscii(g_app->filePaths[caretIdx]);
+    }
+    int selCount = static_cast<int>(SendMessageW(g_app->hListFiles, LB_GETSELCOUNT, 0, 0));
+    if (selCount > 0) {
+      std::vector<int> selIndices(static_cast<size_t>(selCount));
+      int got = static_cast<int>(SendMessageW(g_app->hListFiles, LB_GETSELITEMS,
+                                              static_cast<WPARAM>(selCount),
+                                              reinterpret_cast<LPARAM>(selIndices.data())));
+      for (int i = 0; i < got; ++i) {
+        int idx = selIndices[i];
+        if (idx >= 0 && idx < oldCount) {
+          savedSel.insert(ToLowerAscii(g_app->filePaths[idx]));
+        }
+      }
+    }
+  }
+
   g_app->filePaths.clear();
   g_app->fileSizes.clear();
   g_app->fileMtimes.clear();
@@ -3272,11 +3382,34 @@ void ScanCurrentDirFiles() {
     return a.path < b.path;
   });
   for (const auto& e : found) AddFilePath(e.path, false, e.size, e.mtime, true);
+
+  bool restoredAny = false;
+  int restoredCaret = -1;
   if (!g_app->filePaths.empty() && g_app->droppedBatchFiles.empty()) {
-    SendMessageW(g_app->hListFiles, LB_SETSEL, TRUE, 0);
-    SendMessageW(g_app->hListFiles, LB_SETCARETINDEX, 0, FALSE);
+    for (int i = 0; i < static_cast<int>(g_app->filePaths.size()); ++i) {
+      std::string key = ToLowerAscii(g_app->filePaths[i]);
+      if (savedSel.count(key)) {
+        SendMessageW(g_app->hListFiles, LB_SETSEL, TRUE, i);
+        restoredAny = true;
+      }
+      if (!savedCaret.empty() && key == savedCaret) {
+        restoredCaret = i;
+      }
+    }
+    if (restoredAny) {
+      if (restoredCaret >= 0) {
+        SendMessageW(g_app->hListFiles, LB_SETCARETINDEX, restoredCaret, FALSE);
+      }
+      int maxTop = static_cast<int>(g_app->filePaths.size()) - 1;
+      SendMessageW(g_app->hListFiles, LB_SETTOPINDEX, std::min(savedTop, maxTop), 0);
+    } else {
+      SendMessageW(g_app->hListFiles, LB_SETSEL, TRUE, 0);
+      SendMessageW(g_app->hListFiles, LB_SETCARETINDEX, 0, FALSE);
+      SendMessageW(g_app->hListFiles, LB_SETTOPINDEX, 0, 0);
+    }
+  } else {
+    SendMessageW(g_app->hListFiles, LB_SETTOPINDEX, 0, 0);
   }
-  SendMessageW(g_app->hListFiles, LB_SETTOPINDEX, 0, 0);
   PreviewSelectedFile();
   UpdateFileSelectionStatus();
 }
@@ -3426,7 +3559,7 @@ void StartFileConversionJob() {
           g_app->latestProg.bytesTotal = total;
           g_app->latestProg.mbPerSec = mbps;
           wchar_t msg[256];
-          swprintf(msg, 256, L"(%zu/%zu) %s / %s (%.1f MB/s)",
+          swprintf(msg, 256, L"(%zu/%zu) %ls / %ls (%.1f MB/s)",
                    i + 1, files.size(), FormatBytesW(done).c_str(), FormatBytesW(total).c_str(), mbps);
           g_app->latestProg.statusText = msg;
           PostMessageW(hwnd, WM_APP_PROGRESS, 0, 0);
@@ -3462,15 +3595,16 @@ void StartFileConversionJob() {
       }
       res.elapsedSec = totalFileSec;
       wchar_t buf[256];
+      std::wstring cfgIdW = Utf8ToWide(cfgId);
       if (lang == UiLang::En) {
         if (res.cancelled) swprintf(buf, 256, L"Cancelled (%zu ok, %zu failed).", res.succeeded, res.failed);
-        else swprintf(buf, 256, L"Done! %zu ok, %zu failed | %.2f s (_%S suffix added)", res.succeeded, res.failed, res.elapsedSec, cfgId.c_str());
+        else swprintf(buf, 256, L"Done! %zu ok, %zu failed | %.2f s (_%ls suffix added)", res.succeeded, res.failed, res.elapsedSec, cfgIdW.c_str());
       } else if (lang == UiLang::ZhCn) {
         if (res.cancelled) swprintf(buf, 256, L"已取消（已完成 %zu 个，失败 %zu 个）。", res.succeeded, res.failed);
-        else swprintf(buf, 256, L"完成！成功 %zu 个，失败 %zu 个 ｜ 耗时 %.2f 秒（后缀 _%S）", res.succeeded, res.failed, res.elapsedSec, cfgId.c_str());
+        else swprintf(buf, 256, L"完成！成功 %zu 个，失败 %zu 个 ｜ 耗时 %.2f 秒（后缀 _%ls）", res.succeeded, res.failed, res.elapsedSec, cfgIdW.c_str());
       } else {
         if (res.cancelled) swprintf(buf, 256, L"已取消（已完成 %zu 檔，失敗 %zu 檔）。", res.succeeded, res.failed);
-        else swprintf(buf, 256, L"完成！成功 %zu 檔，失敗 %zu 檔 ｜ 耗時 %.2f 秒（後綴 _%S）", res.succeeded, res.failed, res.elapsedSec, cfgId.c_str());
+        else swprintf(buf, 256, L"完成！成功 %zu 檔，失敗 %zu 檔 ｜ 耗時 %.2f 秒（後綴 _%ls）", res.succeeded, res.failed, res.elapsedSec, cfgIdW.c_str());
       }
       res.summary = buf;
     } catch (const std::exception& e) {
@@ -4478,7 +4612,11 @@ void CreateMainControls(HWND hwnd) {
   ApplyUiLanguage();
 
   if (!g_app->configs.empty()) {
-    int defIdx = FindConfigIndex("tw2sp_jieba");
+    int defIdx = -1;
+    if (!g_app->settings.lastConfig.empty()) {
+      defIdx = FindConfigIndex(g_app->settings.lastConfig);
+    }
+    if (defIdx < 0) defIdx = FindConfigIndex("tw2sp_jieba");
     if (defIdx < 0) defIdx = FindConfigIndex("s2twp");
     if (defIdx < 0) defIdx = FindConfigIndex("s2t");
     if (defIdx < 0) defIdx = 0;
