@@ -1,0 +1,87 @@
+name: Build OpenCC-Pro (MSVC x64)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-msvc-x64:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 developer command prompt
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch OpenCC deps (rapidjson & marisa)
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/BYVoid/OpenCC.git "$env:RUNNER_TEMP\opencc-deps"
+
+      - name: Build static marisa.lib (MSVC x64 /MD)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $marisaDir = "$env:RUNNER_TEMP\opencc-deps\deps\marisa-0.3.1"
+          $buildDir = "$env:RUNNER_TEMP\marisa-build"
+          New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
+          $files = Get-ChildItem -Path "$marisaDir\lib\marisa" -Recurse -Filter "*.cc" | Sort-Object FullName
+          $objs = @()
+          foreach ($f in $files) {
+            $safe = ($f.FullName -replace '[:\\/\.]', '_') + ".obj"
+            $obj = Join-Path $buildDir $safe
+            cl.exe /nologo /O2 /std:c++17 /MD /EHsc /utf-8 /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS `
+              /I"$marisaDir\include" /I"$marisaDir\lib" `
+              /c "$($f.FullName)" /Fo"$obj"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $objs += $obj
+          }
+          lib.exe /nologo /OUT:"$buildDir\marisa.lib" $objs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item "$buildDir\marisa.lib"
+
+      - name: Build opencc-pro.exe (MSVC /O2 /MD /GL /LTCG)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rj = "$env:RUNNER_TEMP\opencc-deps\deps\rapidjson-1.1.0"
+          $mr = "$env:RUNNER_TEMP\opencc-deps\deps\marisa-0.3.1\include"
+          $marisaLib = "$env:RUNNER_TEMP\marisa-build\marisa.lib"
+          $res = "$env:RUNNER_TEMP\opencc_plus.res"
+          $minizObj = "$env:RUNNER_TEMP\miniz.obj"
+          Push-Location src
+          rc.exe /nologo /c 65001 /fo "$res" opencc_plus.rc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl.exe /nologo /O2 /MD /TC /DNDEBUG /D_CRT_SECURE_NO_WARNINGS /c third_party\miniz.c /Fo"$minizObj"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl.exe /nologo /O2 /std:c++20 /MD /EHsc /utf-8 /GL /W3 `
+            /DWIN32 /DNDEBUG /D_WINDOWS /DUNICODE /D_UNICODE /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS `
+            /I. /I"$rj" /I"$mr" `
+            main.cpp gui_win32.cpp ocd2_loader.cpp fast_jieba.cpp `
+            config_engine.cpp stream_engine.cpp encoding.cpp "$minizObj" "$res" "$marisaLib" `
+            /link /LTCG /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /OUT:"..\opencc-pro.exe" `
+            comctl32.lib comdlg32.lib shell32.lib version.lib ole32.lib shlwapi.lib gdi32.lib user32.lib uxtheme.lib d2d1.lib dwrite.lib
+          $rc = $LASTEXITCODE
+          Pop-Location
+          if ($rc -ne 0) { exit $rc }
+          Get-Item opencc-pro.exe
+
+      - name: Verify dependencies and SHA-256
+        shell: pwsh
+        run: |
+          dumpbin /DEPENDENTS opencc-pro.exe
+          $hash = (Get-FileHash -Algorithm SHA256 opencc-pro.exe).Hash.ToLower()
+          Write-Host "SHA256: $hash"
+          "$hash  opencc-pro.exe" | Out-File -Encoding ascii opencc-pro.exe.sha256
+
+      - name: Upload OpenCC-Pro MSVC artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenCC-Pro-win64-msvc
+          path: |
+            opencc-pro.exe
+            opencc-pro.exe.sha256
+          if-no-files-found: error
