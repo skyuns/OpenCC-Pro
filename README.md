@@ -224,7 +224,7 @@
 ## 授權與分工
 
 - **作者**：skyuns
-- **授權**：[Apache-2.0 License](LICENSE)（內含 [miniz](src/third_party/miniz_LICENSE) 與 cppjieba 結巴詞庫，MIT License）｜內建 OpenCC 詞庫，外部詞庫無條件優先（不檢查日期）
+- **授權**：[Apache-2.0 License](LICENSE)（第三方授權：[miniz](src/third_party/miniz_LICENSE)／[cppjieba](src/third_party/cppjieba_LICENSE)／[rapidjson](src/third_party/rapidjson_LICENSE)／[marisa](src/third_party/marisa_LICENSE)）｜內建 OpenCC 詞庫，外部詞庫無條件優先（不檢查日期）
 - **分工說明**：
   - 本程式以 Antigravity 生成的 OpenCC-Plus 為基礎。
   - 內建詞庫打包、圖示微調與編譯：由 Muse 完成。
