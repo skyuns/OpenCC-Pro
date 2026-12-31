@@ -48,11 +48,10 @@ void PrintUsage(const char* prog, std::ostream& os = std::cout) {
   }
   os
       << "OpenCC Pro v" << kAppVersion << "\n"
-      << "Author: skyuns\n"
-      << "License: Apache-2.0 (includes miniz, MIT License)\n"
+      << "Author: skyuns | License: Apache-2.0 (includes miniz, MIT License)\n"
       << "Project: https://github.com/skyuns/OpenCC-Pro\n"
       << "Usage: " << progName << " [options]\n"
-      << "  -c, --config <file>                  Configuration file (e.g. tw2sp_jieba.json)\n"
+      << "  -c, --config <file>                  Config file (e.g. tw2s.json, or any *_jieba virtual variant or custom .json)\n"
       << "  -i, --input <file>                   Input file (default: stdin)\n"
       << "  -o, --output <file>                  Output file (default: stdout)\n"
       << "  --path <dir>                         Additional search path for configs/dicts\n"
@@ -76,7 +75,7 @@ void PrintUsage(const char* prog, std::ostream& os = std::cout) {
       << "Common built-in config names (bundled dictionaries):\n"
       << "  s2t, t2s, s2tw, tw2s, s2hk, hk2s, s2twp, tw2sp, t2tw, tw2t, t2hk, hk2t, t2jp, jp2t,\n"
       << "  s2t_jieba, s2tw_jieba, s2twp_jieba, tw2s_jieba, tw2sp_jieba, s2hk_jieba, hk2s_jieba\n"
-      << "  (plus any *_jieba virtual variant or custom .json config)\n";
+      << "Press Enter to return to the command prompt.\n";
 }
 
 bool ReadLineBinary(FILE* fp, std::string& line) {
