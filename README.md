@@ -55,8 +55,9 @@
 1. 直接使用 `opencc-pro.exe`，內建詞庫不需另行下載。
 2. （選用）將 `opencc-pro.exe` 放進官方 OpenCC 的 `bin/` 資料夾內，改用外部較新詞庫。
 3. **雙擊啟動**：進入圖形介面（`檔案轉換` / `文字轉換`）。
-   - **設定檔儲存位置**：預設寫入執行檔同目錄的 `opencc-pro.ini`（方便綠色攜帶）；若所在目錄無寫入權限（例如置於 `C:\Program Files\`），會自動改存至 `%APPDATA%\OpenCC-Pro\opencc-pro.ini`，避免設定因權限不足而靜默遺失。GUI 會記住上次轉換模式。
-   - **記錄檔**：`opencc-pro.log` 與 `opencc-pro.ini` 放在同一目錄（同樣遵循上述 `%APPDATA%` 備援），並自動只保留最後 100 行，避免無限增長。
+   - **設定檔儲存位置**：預設寫入執行檔同目錄的 `opencc-pro.ini`（方便綠色攜帶）；若所在目錄無寫入權限（例如置於 `C:\Program Files\`），會自動改存至 `%APPDATA%\OpenCC-Pro\opencc-pro.ini`，避免設定因權限不足而靜默遺失。
+   - **記憶上次設定**：GUI 會記住上次轉換模式與檔案清單排序方式。
+   - **紀錄檔**：`opencc-pro.log` 與 `opencc-pro.ini` 放在同一目錄（同樣遵循上述 `%APPDATA%` 備援），並自動只保留最後 **100 行**，避免無限增長。
 4. **命令列啟動**：例如：
    ```bat
    opencc-pro.exe -c tw2sp_jieba.json -i input.txt -o output.txt
