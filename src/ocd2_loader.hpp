@@ -59,6 +59,7 @@ class FastDict final {
   const std::vector<std::string>* GetMultiValues(std::string_view key) const;
   size_t KeyMaxLength() const noexcept { return maxKeyBytes_; }
   bool CanStartWithByte(uint8_t b) const noexcept { return firstByte_[b] != 0; }
+  bool AsciiHasCandidate() const noexcept { return asciiHasCandidate_; }
   bool ContainsNewlineInKey() const noexcept { return hasNewlineInKey_; }
   bool IsMerged() const noexcept { return isMerged_; }
   GroupPolicy Policy() const noexcept { return policy_; }
@@ -105,6 +106,7 @@ class FastDict final {
   uint8_t firstByte_[256] = {};
   size_t maxKeyBytes_ = 0;
   bool hasNewlineInKey_ = false;
+  bool asciiHasCandidate_ = false;
   bool isMerged_ = false;
   GroupPolicy policy_ = GroupPolicy::ShortCircuit;
 };

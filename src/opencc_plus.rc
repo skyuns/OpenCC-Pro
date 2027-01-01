@@ -6,8 +6,8 @@ IDI_APPICON ICON "opencc_plus.ico"
 1 RT_MANIFEST "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,0,1,0
- PRODUCTVERSION 0,0,1,0
+ FILEVERSION 0,0,1,1
+ PRODUCTVERSION 0,0,1,1
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -24,12 +24,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "skyuns"
             VALUE "FileDescription", "OpenCC Pro (High-Speed OpenCC CLI & GUI)"
-            VALUE "FileVersion", "0.0.1.0"
+            VALUE "FileVersion", "0.0.1.1"
             VALUE "InternalName", "opencc-pro.exe"
             VALUE "LegalCopyright", "Apache-2.0 License"
             VALUE "OriginalFilename", "opencc-pro.exe"
             VALUE "ProductName", "OpenCC Pro"
-            VALUE "ProductVersion", "0.0.1.0"
+            VALUE "ProductVersion", "0.0.1.1"
         END
     END
     BLOCK "VarFileInfo"

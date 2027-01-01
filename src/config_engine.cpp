@@ -164,41 +164,30 @@ bool CollectDictPairs(const rapidjson::Value& doc,
     throw std::runtime_error("Dict object missing string 'file'");
   }
   std::string fileName = doc["file"].GetString();
+  if (type != "ocd2" && type != "text") {
+    throw std::runtime_error("Unsupported dictionary type: " + type);
+  }
   bool useZip = options.resourceZip && !options.resourceZipFallback;
   if (options.resourceZip && options.resourceZipFallback) {
     try { ResolveFile(fileName, dirs); } catch (...) { useZip = true; }
   }
+  std::vector<RawDictEntry> entries;
   if (useZip) {
     std::string raw;
     if (!options.resourceZip->ReadFile(fileName, raw)) {
       throw std::runtime_error("Resource file not found in zip: " + fileName);
     }
-    if (type == "ocd2") {
-      std::unordered_map<std::string, std::vector<std::string>> multi;
-      PairList pairs = EntriesToPairs(LoadOcd2Buffer(raw.data(), raw.size(), fileName), multi);
-      pushSource(std::move(pairs), std::move(multi));
-      return true;
-    } else if (type == "text") {
-      std::unordered_map<std::string, std::vector<std::string>> multi;
-      PairList pairs = EntriesToPairs(LoadTextDictBuffer(raw.data(), raw.size()), multi);
-      pushSource(std::move(pairs), std::move(multi));
-      return true;
-    }
-    throw std::runtime_error("Unsupported dictionary type: " + type);
+    entries = (type == "ocd2")
+                  ? LoadOcd2Buffer(raw.data(), raw.size(), fileName)
+                  : LoadTextDictBuffer(raw.data(), raw.size());
+  } else {
+    std::string fullPath = ResolveFile(fileName, dirs);
+    entries = (type == "ocd2") ? LoadOcd2File(fullPath) : LoadTextDictFile(fullPath);
   }
-  std::string fullPath = ResolveFile(fileName, dirs);
-  if (type == "ocd2") {
-    std::unordered_map<std::string, std::vector<std::string>> multi;
-    PairList pairs = EntriesToPairs(LoadOcd2File(fullPath), multi);
-    pushSource(std::move(pairs), std::move(multi));
-    return true;
-  } else if (type == "text") {
-    std::unordered_map<std::string, std::vector<std::string>> multi;
-    PairList pairs = EntriesToPairs(LoadTextDictFile(fullPath), multi);
-    pushSource(std::move(pairs), std::move(multi));
-    return true;
-  }
-  throw std::runtime_error("Unsupported dictionary type: " + type);
+  std::unordered_map<std::string, std::vector<std::string>> multi;
+  PairList pairs = EntriesToPairs(entries, multi);
+  pushSource(std::move(pairs), std::move(multi));
+  return true;
 }
 
 DictPtr ParseDict(const rapidjson::Value& doc,
@@ -404,6 +393,25 @@ std::unique_ptr<ConverterEngine> ConverterEngine::LoadFromFile(
   return engine;
 }
 
+namespace {
+
+inline const char* SkipNonCandidateBytes(const FastDict& dict, const char* p, const char* end) noexcept {
+  if (!dict.AsciiHasCandidate()) {
+    while (end - p >= 8) {
+      uint64_t chunk;
+      std::memcpy(&chunk, p, 8);
+      if (chunk & 0x8080808080808080ULL) break;
+      p += 8;
+    }
+  }
+  while (p < end && !dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
+    ++p;
+  }
+  return p;
+}
+
+}  // namespace
+
 bool ConverterEngine::ApplyDict(const FastDict& dict, std::string_view input, std::string& out) const {
   if (input.empty()) return false;
   bool modified = false;
@@ -412,10 +420,7 @@ bool ConverterEngine::ApplyDict(const FastDict& dict, std::string_view input, st
   while (p < end) {
     if (!dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
       const char* runStart = p;
-      ++p;
-      while (p < end && !dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
-        ++p;
-      }
+      p = SkipNonCandidateBytes(dict, p + 1, end);
       out.append(runStart, static_cast<size_t>(p - runStart));
       continue;
     }
@@ -432,9 +437,7 @@ bool ConverterEngine::ApplyDict(const FastDict& dict, std::string_view input, st
       size_t idsLen = NextIDSLength(p, rem);
       size_t adv = idsLen > 0 ? idsLen : NextCharLength(p, rem);
       p += (adv <= rem ? adv : rem);
-      while (p < end && !dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
-        ++p;
-      }
+      p = SkipNonCandidateBytes(dict, p, end);
       out.append(runStart, static_cast<size_t>(p - runStart));
     }
   }
@@ -451,7 +454,7 @@ bool ConverterEngine::ApplyDictOrDetect(const FastDict& dict, std::string_view i
   const char* end = base + input.size();
   while (p < end) {
     if (!dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
-      ++p;
+      p = SkipNonCandidateBytes(dict, p + 1, end);
       continue;
     }
     size_t rem = static_cast<size_t>(end - p);
