@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.1.1
 
 - 同步 OpenCC-Plus v0.0.6.1 六項：ASCII SWAR 跳過、交換只對子控制項重繪、Diff 色塊殘影修正、虛擬捲軸門檻 200 KB／3,000 行、關於三語更新、檔案清單名稱／大小排序並記憶至 `opencc-pro.ini`。
 - 內建詞庫更新至官方 OpenCC `b53112d`（2026/12/31）。
