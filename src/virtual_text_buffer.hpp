@@ -12,8 +12,8 @@ namespace opencc_plus {
 // Pure C++20 sliding-window buffer for large text editing/viewing without Win32 headers.
 // Splits both multi-short-line files and super-long single lines into surrogate-safe units.
 struct VirtualTextBuffer {
-  static constexpr size_t kVirtualThresholdChars = 64 * 1024;
-  static constexpr size_t kVirtualThresholdLines = 2000;
+  static constexpr size_t kVirtualThresholdChars = 200 * 1024;
+  static constexpr size_t kVirtualThresholdLines = 3000;
   static constexpr size_t kMaxUnitChars = 4096;
   static constexpr size_t kSliceMaxUnits = 1000;
   static constexpr size_t kSliceMaxChars = 64 * 1024;

@@ -268,7 +268,9 @@ void FastDict::BuildFromDictList(
     for (const auto& [key, val] : dicts[di].pairs) {
       if (key.empty()) continue;
       maxKeyBytes_ = std::max(maxKeyBytes_, key.size());
-      firstByte_[static_cast<uint8_t>(key[0])] = 1;
+      uint8_t lead = static_cast<uint8_t>(key[0]);
+      firstByte_[lead] = 1;
+      if (lead < 0x80) asciiHasCandidate_ = true;
       if (key.find('\n') != std::string::npos) {
         hasNewlineInKey_ = true;
       }
