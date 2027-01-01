@@ -4597,6 +4597,11 @@ void CreateMainControls(HWND hwnd) {
   EnableWindow(g_app->hBtnCancelFile, FALSE);
   g_app->hBtnOpenDir = mk(L"BUTTON", L"", BS_OWNERDRAW, 0, ID_BTN_OPEN_DIR);
   g_app->hProgress = mk(PROGRESS_CLASSW, L"", PBS_SMOOTH, 0, ID_PROGRESS_FILE);
+  // 關閉 Windows 預設進度條光澤動畫（完成後淺光滑一次像還沒做完）；
+  // 拿掉主題後顏色會變藍色預設，設回原本主題綠 #0F7B0F 與底色 #E6E6E6。
+  SetWindowTheme(g_app->hProgress, L"", L"");
+  SendMessageW(g_app->hProgress, PBM_SETBARCOLOR, 0, RGB(15, 123, 15));
+  SendMessageW(g_app->hProgress, PBM_SETBKCOLOR, 0, RGB(230, 230, 230));
   g_app->hChkWriteLogMain = mk(L"BUTTON", L"", BS_AUTOCHECKBOX, 0, ID_CHK_WRITE_LOG_MAIN, g_app->fontSmall);
   SendMessageW(g_app->hChkWriteLogMain, BM_SETCHECK, g_app->settings.writeLog ? BST_CHECKED : BST_UNCHECKED, 0);
   g_app->hLblFileStatus = mk(L"STATIC", L"", 0, 0, ID_LBL_FILE_STATUS, g_app->fontSmall);
