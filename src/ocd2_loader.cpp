@@ -262,6 +262,10 @@ void FastDict::BuildFromDictList(
     }
   };
 
+  for (uint32_t ids = 0x2FF0; ids <= 0x2FFB; ++ids) {
+    bmpCandidate_[ids >> 3] |= static_cast<uint8_t>(1u << (ids & 7u));
+  }
+
   for (size_t di = 0; di < dicts.size(); ++di) {
     const uint8_t dIdx = dicts[di].priority;
     const auto& srcMulti = dicts[di].multiValues;
@@ -277,6 +281,10 @@ void FastDict::BuildFromDictList(
 
       auto cps = DecodeAllCodePoints(key);
       if (cps.empty()) continue;
+      if (cps[0] < 65536) {
+        uint32_t c0 = cps[0];
+        bmpCandidate_[c0 >> 3] |= static_cast<uint8_t>(1u << (c0 & 7u));
+      }
 
       if (cps.size() == 1) {
         uint32_t cp = cps[0];

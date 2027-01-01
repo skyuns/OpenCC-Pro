@@ -404,8 +404,36 @@ inline const char* SkipNonCandidateBytes(const FastDict& dict, const char* p, co
       p += 8;
     }
   }
-  while (p < end && !dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
-    ++p;
+  while (p < end) {
+    uint8_t b = static_cast<uint8_t>(*p);
+    if (!dict.CanStartWithByte(b)) {
+      ++p;
+      continue;
+    }
+    if (b >= 0xE0 && b <= 0xEF && (end - p) >= 3) {
+      uint8_t b1 = static_cast<uint8_t>(p[1]);
+      uint8_t b2 = static_cast<uint8_t>(p[2]);
+      if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+        uint32_t cp = (static_cast<uint32_t>(b & 0x0F) << 12) |
+                      (static_cast<uint32_t>(b1 & 0x3F) << 6) |
+                      static_cast<uint32_t>(b2 & 0x3F);
+        if (!dict.CanStartWithBmp(cp)) {
+          p += 3;
+          continue;
+        }
+      }
+    } else if (b >= 0xC2 && b <= 0xDF && (end - p) >= 2) {
+      uint8_t b1 = static_cast<uint8_t>(p[1]);
+      if ((b1 & 0xC0) == 0x80) {
+        uint32_t cp = (static_cast<uint32_t>(b & 0x1F) << 6) |
+                      static_cast<uint32_t>(b1 & 0x3F);
+        if (!dict.CanStartWithBmp(cp)) {
+          p += 2;
+          continue;
+        }
+      }
+    }
+    break;
   }
   return p;
 }
@@ -418,11 +446,11 @@ bool ConverterEngine::ApplyDict(const FastDict& dict, std::string_view input, st
   const char* p = input.data();
   const char* end = p + input.size();
   while (p < end) {
-    if (!dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
-      const char* runStart = p;
-      p = SkipNonCandidateBytes(dict, p + 1, end);
-      out.append(runStart, static_cast<size_t>(p - runStart));
-      continue;
+    const char* skipStart = p;
+    p = SkipNonCandidateBytes(dict, p, end);
+    if (p != skipStart) {
+      out.append(skipStart, static_cast<size_t>(p - skipStart));
+      if (p >= end) break;
     }
 
     size_t rem = static_cast<size_t>(end - p);
@@ -445,18 +473,15 @@ bool ConverterEngine::ApplyDict(const FastDict& dict, std::string_view input, st
 }
 
 // Lazy-copy variant: avoids writing to `out` at all when nothing in `input` matches `dict`.
-// Safe byte-level skip: UTF-8 continuation bytes (0x80..0xBF) are never dict lead bytes,
-// so any byte where CanStartWithByte(b) == false can never start a dict key.
+// Safe byte-level and BMP char-level skip: non-candidate bytes and BMP codepoints can never start a dict key.
 bool ConverterEngine::ApplyDictOrDetect(const FastDict& dict, std::string_view input, std::string& out) const {
   if (input.empty()) return false;
   const char* base = input.data();
   const char* p = base;
   const char* end = base + input.size();
   while (p < end) {
-    if (!dict.CanStartWithByte(static_cast<uint8_t>(*p))) {
-      p = SkipNonCandidateBytes(dict, p + 1, end);
-      continue;
-    }
+    p = SkipNonCandidateBytes(dict, p, end);
+    if (p >= end) break;
     size_t rem = static_cast<size_t>(end - p);
     MatchResult m = dict.MatchPrefix(p, rem);
     if (!m.matched) {

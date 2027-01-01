@@ -47,7 +47,7 @@
 namespace opencc_plus {
 namespace {
 
-constexpr const wchar_t* kAppVerW = L"0.0.1.1";
+constexpr const wchar_t* kAppVerW = L"0.0.1.2";
 constexpr const wchar_t* kGitHubUrl = L"https://github.com/skyuns/OpenCC-Pro";
 constexpr int IDI_APPICON = 101;
 constexpr size_t kLiveConvertMaxChars = 200 * 1024;
@@ -572,6 +572,7 @@ struct AppState {
 
   // Controls
   HWND hTabFiles = nullptr, hTabText = nullptr, hLblLang = nullptr, hCbUiLang = nullptr, hBtnSettings = nullptr, hBtnHelp = nullptr;
+  HWND hSettingsDlg = nullptr;
   HWND hLblSrc = nullptr, hCbSrc = nullptr, hBtnSwapLang = nullptr, hLblDst = nullptr, hCbDst = nullptr;
   HWND hChkPhrases = nullptr, hChkJieba = nullptr, hLblCfg = nullptr, hCbConfig = nullptr, hLblSealHint = nullptr;
   HWND hLblMru = nullptr;
@@ -4278,10 +4279,17 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       break;
     }
+    case WM_KEYDOWN:
+      if (wp == VK_ESCAPE) {
+        DestroyWindow(hwnd);
+        return 0;
+      }
+      break;
     case WM_CLOSE:
       DestroyWindow(hwnd);
       return 0;
     case WM_DESTROY:
+      if (g_app && g_app->hSettingsDlg == hwnd) g_app->hSettingsDlg = nullptr;
       if (g_app && g_app->hwnd) {
         EnableWindow(g_app->hwnd, TRUE);
         SetForegroundWindow(g_app->hwnd);
@@ -4319,6 +4327,7 @@ void ShowSettingsDialog() {
     EnableWindow(g_app->hwnd, TRUE);
     return;
   }
+  g_app->hSettingsDlg = dlg;
   auto mk = [&](const wchar_t* cls, const wchar_t* txt, DWORD style, int cx, int cy, int cw, int ch, int id) {
     HWND h = CreateWindowExW(0, cls, txt, WS_CHILD | WS_VISIBLE | style,
                              S(cx), S(cy), S(cw), S(ch), dlg,
@@ -4588,6 +4597,11 @@ void CreateMainControls(HWND hwnd) {
   EnableWindow(g_app->hBtnCancelFile, FALSE);
   g_app->hBtnOpenDir = mk(L"BUTTON", L"", BS_OWNERDRAW, 0, ID_BTN_OPEN_DIR);
   g_app->hProgress = mk(PROGRESS_CLASSW, L"", PBS_SMOOTH, 0, ID_PROGRESS_FILE);
+  // 關閉 Windows 預設進度條光澤動畫（完成後淺光滑一次像還沒做完）；
+  // 拿掉主題後顏色會變藍色預設，設回原本主題綠 #0F7B0F 與底色 #E6E6E6。
+  SetWindowTheme(g_app->hProgress, L"", L"");
+  SendMessageW(g_app->hProgress, PBM_SETBARCOLOR, 0, RGB(15, 123, 15));
+  SendMessageW(g_app->hProgress, PBM_SETBKCOLOR, 0, RGB(230, 230, 230));
   g_app->hChkWriteLogMain = mk(L"BUTTON", L"", BS_AUTOCHECKBOX, 0, ID_CHK_WRITE_LOG_MAIN, g_app->fontSmall);
   SendMessageW(g_app->hChkWriteLogMain, BM_SETCHECK, g_app->settings.writeLog ? BST_CHECKED : BST_UNCHECKED, 0);
   g_app->hLblFileStatus = mk(L"STATIC", L"", 0, 0, ID_LBL_FILE_STATUS, g_app->fontSmall);
@@ -5424,6 +5438,14 @@ int RunGuiApp(HINSTANCE hInstance) {
 
   MSG msg{};
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    // Esc in the settings dialog = Cancel (discard, do not save).
+    // Focus is usually on a child control, so intercept here instead of
+    // relying on the dialog's own WM_KEYDOWN.
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && state.hSettingsDlg &&
+        (msg.hwnd == state.hSettingsDlg || IsChild(state.hSettingsDlg, msg.hwnd))) {
+      PostMessageW(state.hSettingsDlg, WM_COMMAND, ID_SET_CANCEL, 0);
+      continue;
+    }
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
