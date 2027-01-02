@@ -3,6 +3,20 @@ name: Build OpenCC-Pro (MSVC x64)
 on:
   workflow_dispatch:
 
+# ============================================================
+# 方案 A 共用核心：Pro 不再複製核心程式碼，CI 編譯時抓
+# OpenCC-Plus 釘版 commit 原始碼，放入 Pro 資產後以
+# -DOPENCC_EDITION_PRO 編出 opencc-pro.exe。
+#
+# 升版改這裡：
+#   1. OPENCC_PLUS_COMMIT 改成 Plus 新版 commit 完整 hash
+#   2. OPENCC_PRO_VERSION 改成 Pro 新版號
+#      （rc 版號在 src/opencc_plus.rc，也要一起改）
+# ============================================================
+env:
+  OPENCC_PLUS_COMMIT: ac934ada8aa707fbc36dd839f7efca9edca53948
+  OPENCC_PRO_VERSION: "0.0.1.3"
+
 jobs:
   build-msvc-x64:
     runs-on: windows-latest
@@ -15,6 +29,27 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: Fetch OpenCC-Plus core (pinned commit)
+        shell: pwsh
+        run: |
+          $core = "$env:RUNNER_TEMP\opencc-plus-core"
+          git init "$core"
+          git -C "$core" remote add origin https://github.com/skyuns/OpenCC-Plus.git
+          git -C "$core" fetch --depth 1 origin $env:OPENCC_PLUS_COMMIT
+          git -C "$core" checkout --detach FETCH_HEAD
+          git -C "$core" rev-parse HEAD
+
+      - name: Overlay Pro assets onto Plus core
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $coreSrc = "$env:RUNNER_TEMP\opencc-plus-core\src"
+          Copy-Item "src\embedded_zip.hpp" "$coreSrc\embedded_zip.hpp"
+          Copy-Item "src\embedded_dicts.zip" "$coreSrc\embedded_dicts.zip"
+          Copy-Item -Force "src\opencc_plus.ico" "$coreSrc\opencc_plus.ico"
+          Copy-Item -Force "src\opencc_plus.rc" "$coreSrc\opencc_plus.rc"
+          Get-ChildItem "$coreSrc\embedded_dicts.zip", "$coreSrc\opencc_plus.rc"
 
       - name: Fetch OpenCC deps (rapidjson & marisa)
         shell: pwsh
@@ -56,17 +91,19 @@ jobs:
           $marisaLib = "$env:RUNNER_TEMP\marisa-build\marisa.lib"
           $res = "$env:RUNNER_TEMP\opencc_plus.res"
           $minizObj = "$env:RUNNER_TEMP\miniz.obj"
-          Push-Location src
+          Push-Location "$env:RUNNER_TEMP\opencc-plus-core\src"
           rc.exe /nologo /c 65001 /fo "$res" opencc_plus.rc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cl.exe /nologo /O2 /MD /TC /DNDEBUG /D_CRT_SECURE_NO_WARNINGS /c third_party\miniz.c /Fo"$minizObj"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Pro 版號注入：升版改檔案上方 env 的 OPENCC_PRO_VERSION
           cl.exe /nologo /O2 /std:c++20 /MD /EHsc /utf-8 /GL /W3 `
             /DWIN32 /DNDEBUG /D_WINDOWS /DUNICODE /D_UNICODE /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS `
+            /DOPENCC_EDITION_PRO /DOPENCC_APP_VERSION=`"$env:OPENCC_PRO_VERSION`" `
             /I. /I"$rj" /I"$mr" `
             main.cpp gui_win32.cpp ocd2_loader.cpp fast_jieba.cpp `
             config_engine.cpp stream_engine.cpp encoding.cpp "$minizObj" "$res" "$marisaLib" `
-            /link /LTCG /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /OUT:"..\opencc-pro.exe" `
+            /link /LTCG /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /OUT:"$env:GITHUB_WORKSPACE\opencc-pro.exe" `
             comctl32.lib comdlg32.lib shell32.lib version.lib ole32.lib shlwapi.lib gdi32.lib user32.lib uxtheme.lib d2d1.lib dwrite.lib
           $rc = $LASTEXITCODE
           Pop-Location
