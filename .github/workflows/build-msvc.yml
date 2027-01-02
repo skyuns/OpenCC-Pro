@@ -19,7 +19,11 @@ jobs:
       - name: Fetch OpenCC deps (rapidjson & marisa)
         shell: pwsh
         run: |
-          git clone --depth 1 https://github.com/BYVoid/OpenCC.git "$env:RUNNER_TEMP\opencc-deps"
+          $repo = "$env:RUNNER_TEMP\opencc-deps"
+          git init "$repo"
+          git -C "$repo" remote add origin https://github.com/BYVoid/OpenCC.git
+          git -C "$repo" fetch --depth 1 origin b53112dee0e07230b1b8d1bc43d3ed6ce0aa7962
+          git -C "$repo" checkout --detach FETCH_HEAD
 
       - name: Build static marisa.lib (MSVC x64 /MD)
         shell: pwsh
