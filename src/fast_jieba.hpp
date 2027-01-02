@@ -44,12 +44,11 @@ class FastJieba {
   template <typename Callback>
   void Segment(std::string_view text, JiebaScratch& scratch, Callback&& cb) const {
     if (text.empty()) return;
-    scratch.runes.clear();
-    if (scratch.runes.capacity() < text.size() / 2) {
-      scratch.runes.reserve(text.size() / 2 + 16);
-    }
     const char* p = text.data();
     const size_t total = text.size();
+    scratch.runes.clear();
+    if (scratch.runes.capacity() < 256) scratch.runes.reserve(256);
+
     for (size_t i = 0; i < total;) {
       uint8_t c0 = static_cast<uint8_t>(p[i]);
       uint32_t r = 0;
@@ -73,29 +72,22 @@ class FastJieba {
             static_cast<uint32_t>(static_cast<uint8_t>(p[i + 3]) & 0x3F);
         l = 4;
       } else {
-        // Invalid UTF-8 fallback: mirror cppjieba PreFilter failure by returning empty
-        // (or emitting raw remaining bytes safely - let's match cppjieba no-op or handle cleanly).
+        // Invalid UTF-8 fallback: mirror cppjieba PreFilter failure by returning empty.
         return;
       }
-      scratch.runes.push_back(JiebaRune{r, static_cast<uint32_t>(i), l});
+      if (IsSeparator(r)) {
+        if (!scratch.runes.empty()) {
+          CutRange(p, scratch.runes.data(), scratch.runes.size(), scratch, cb);
+          scratch.runes.clear();
+        }
+        cb(std::string_view(p + i, l));
+      } else {
+        scratch.runes.push_back(JiebaRune{r, static_cast<uint32_t>(i), l});
+      }
       i += l;
     }
-
-    const size_t n = scratch.runes.size();
-    const JiebaRune* rs = scratch.runes.data();
-    size_t cursor = 0;
-    while (cursor < n) {
-      size_t start = cursor;
-      while (cursor < n) {
-        if (IsSeparator(rs[cursor].rune)) {
-          if (cursor == start) {
-            ++cursor;
-          }
-          break;
-        }
-        ++cursor;
-      }
-      CutRange(p, rs + start, cursor - start, scratch, cb);
+    if (!scratch.runes.empty()) {
+      CutRange(p, scratch.runes.data(), scratch.runes.size(), scratch, cb);
     }
   }
 
@@ -123,8 +115,15 @@ class FastJieba {
     return r == ' ' || r == '\t' || r == '\n' || r == 0xFF0C || r == 0x3002;
   }
 
+  struct BmpEntry {
+    double weight = 0.0;
+    int32_t multiRoot = -1;
+    uint8_t flags = 0;  // bit 0: hasSingle, bit 1: isSingleUser
+    uint8_t pad[3] = {};
+  };
+
   bool IsSingleUserWord(uint32_t r) const noexcept {
-    if (r < 65536) return isSingleUserBmp_[r] != 0;
+    if (r < 65536) return (bmp_[r].flags & 2u) != 0;
     return singleUserNonBmp_.find(r) != singleUserNonBmp_.end();
   }
 
@@ -170,11 +169,12 @@ class FastJieba {
       int32_t nodeId = -1;
 
       if (r0 < 65536) {
-        if (hasSingleBmp_[r0]) {
-          w0 = singleWeightBmp_[r0];
+        const BmpEntry& be = bmp_[r0];
+        if (be.flags & 1u) {
+          w0 = be.weight;
           has0 = 1;
         }
-        nodeId = multiRootBmp_[r0];
+        nodeId = be.multiRoot;
       } else {
         auto sit = singleNonBmp_.find(r0);
         if (sit != singleNonBmp_.end()) {
@@ -219,42 +219,34 @@ class FastJieba {
       scratch.dpIsDict[i] = bestDict;
     }
 
-    // Reconstruct MP tokens into flat arrays
-    scratch.mpStart.clear();
-    scratch.mpLen.clear();
-    for (size_t i = 0; i < n;) {
-      uint32_t len = scratch.dpIsDict[i] ? scratch.dpLen[i] : 1;
-      scratch.mpStart.push_back(static_cast<uint32_t>(i));
-      scratch.mpLen.push_back(len);
-      i += len;
-    }
-
     auto emitSpan = [&](size_t s, size_t l) {
       uint32_t byteOff = rs[s].offset;
       uint32_t byteEnd = rs[s + l - 1].offset + rs[s + l - 1].len;
       cb(std::string_view(base + byteOff, byteEnd - byteOff));
     };
 
-    const size_t m = scratch.mpStart.size();
-    for (size_t i = 0; i < m; ++i) {
-      uint32_t ws = scratch.mpStart[i];
-      uint32_t wl = scratch.mpLen[i];
-      if (wl != 1 || IsSingleUserWord(rs[ws].rune)) {
-        emitSpan(ws, wl);
+    const uint32_t* dpLen = scratch.dpLen.data();
+    const uint8_t* dpDict = scratch.dpIsDict.data();
+    for (size_t i = 0; i < n;) {
+      uint32_t wl = dpDict[i] ? dpLen[i] : 1u;
+      if (wl != 1 || IsSingleUserWord(rs[i].rune)) {
+        emitSpan(i, wl);
+        i += wl;
         continue;
       }
-      size_t j = i;
-      while (j < m && scratch.mpLen[j] == 1 && !IsSingleUserWord(rs[scratch.mpStart[j]].rune)) {
-        ++j;
+      size_t seqStart = i;
+      ++i;
+      while (i < n) {
+        uint32_t nl = dpDict[i] ? dpLen[i] : 1u;
+        if (nl != 1 || IsSingleUserWord(rs[i].rune)) break;
+        ++i;
       }
-      size_t seqStart = scratch.mpStart[i];
-      size_t seqLen = j - i;
+      size_t seqLen = i - seqStart;
       if (seqLen == 1) {
         emitSpan(seqStart, 1);
       } else {
         RunHmmOnSeq(base, rs + seqStart, seqLen, scratch, cb);
       }
-      i = j - 1;
     }
   }
 
@@ -408,10 +400,7 @@ class FastJieba {
   double medianWeight_ = 0.0;
   size_t maxWordRunes_ = 1;
 
-  std::vector<uint8_t> hasSingleBmp_;
-  std::vector<double> singleWeightBmp_;
-  std::vector<int32_t> multiRootBmp_;
-  std::vector<uint8_t> isSingleUserBmp_;
+  std::vector<BmpEntry> bmp_;
   std::unordered_map<uint32_t, double> singleNonBmp_;
   std::unordered_map<uint32_t, int32_t> multiRootNonBmp_;
   std::unordered_set<uint32_t> singleUserNonBmp_;

@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -19,6 +21,8 @@ namespace opencc_plus {
 // Supports both STORED and DEFLATE entries, UTF-8 safe file opening.
 class ResourceZip {
  public:
+  static constexpr mz_uint64 kMaxEntryUncompBytes = 128ULL * 1024ULL * 1024ULL;
+
   ResourceZip() = default;
   ~ResourceZip() { Close(); }
 
@@ -26,27 +30,11 @@ class ResourceZip {
   ResourceZip& operator=(const ResourceZip&) = delete;
 
   static std::unique_ptr<ResourceZip> OpenFromFile(const std::string& path) {
-    FILE* fp = OpenFileUtf8(path, "rb");
-    if (!fp) {
+    auto zip = std::make_unique<ResourceZip>();
+    std::string err;
+    if (!ReadEntireFileToBuffer(path, zip->archiveBytes_, err)) {
       throw std::runtime_error(path + " not found or not accessible.");
     }
-    auto zip = std::make_unique<ResourceZip>();
-    std::fseek(fp, 0, SEEK_END);
-    long sz = std::ftell(fp);
-    std::fseek(fp, 0, SEEK_SET);
-    if (sz < 0) {
-      std::fclose(fp);
-      throw std::runtime_error("Invalid format: Invalid zip archive");
-    }
-    zip->archiveBytes_.resize(static_cast<size_t>(sz));
-    if (sz > 0) {
-      size_t got = std::fread(zip->archiveBytes_.data(), 1, static_cast<size_t>(sz), fp);
-      if (got != static_cast<size_t>(sz)) {
-        std::fclose(fp);
-        throw std::runtime_error(path + " not found or not accessible.");
-      }
-    }
-    std::fclose(fp);
 
     if (zip->archiveBytes_.empty()) {
       throw std::runtime_error("Invalid format: Invalid zip archive");
@@ -61,9 +49,8 @@ class ResourceZip {
     const mz_uint count = mz_zip_reader_get_num_files(&zip->za_);
     for (mz_uint i = 0; i < count; ++i) {
       if (mz_zip_reader_is_file_a_directory(&zip->za_, i)) continue;
-      char nameBuf[1024] = {};
-      if (mz_zip_reader_get_filename(&zip->za_, i, nameBuf, sizeof(nameBuf)) == 0) continue;
-      std::string norm = NormalizePath(nameBuf);
+      std::string rawName = GetEntryFilenameLocked(zip->za_, i);
+      std::string norm = NormalizePath(rawName);
       if (!norm.empty()) {
         zip->exactMap_[norm] = i;
         std::string base = Basename(norm);
@@ -93,6 +80,10 @@ class ResourceZip {
   bool ReadFile(const std::string& name, std::string& out) const {
     mz_uint idx = FindIndex(name);
     if (idx == kInvalidIndex) return false;
+    std::lock_guard<std::mutex> lock(mu_);
+    mz_zip_archive_file_stat stat{};
+    if (!mz_zip_reader_file_stat(&za_, idx, &stat)) return false;
+    if (stat.m_uncomp_size > kMaxEntryUncompBytes) return false;
     size_t uncompSize = 0;
     void* ptr = mz_zip_reader_extract_to_heap(&za_, idx, &uncompSize, 0);
     if (!ptr) return false;
@@ -107,9 +98,10 @@ class ResourceZip {
     std::string base = Basename(norm);
     auto it = baseMap_.find(base);
     if (it != baseMap_.end()) {
-      char nameBuf[1024] = {};
-      if (mz_zip_reader_get_filename(&za_, it->second, nameBuf, sizeof(nameBuf)) > 0) {
-        return NormalizePath(nameBuf);
+      std::lock_guard<std::mutex> lock(mu_);
+      std::string rawName = GetEntryFilenameLocked(za_, it->second);
+      if (!rawName.empty()) {
+        return NormalizePath(rawName);
       }
     }
     return "";
@@ -119,23 +111,43 @@ class ResourceZip {
   static constexpr mz_uint kInvalidIndex = static_cast<mz_uint>(-1);
 
   void Close() {
+    std::lock_guard<std::mutex> lock(mu_);
     if (initialized_) {
       mz_zip_reader_end(&za_);
       initialized_ = false;
     }
   }
 
+  static std::string GetEntryFilenameLocked(mz_zip_archive& za, mz_uint idx) {
+    mz_uint needed = mz_zip_reader_get_filename(&za, idx, nullptr, 0);
+    if (needed == 0) return "";
+    std::string buf(needed, '\0');
+    mz_uint got = mz_zip_reader_get_filename(&za, idx, buf.data(), needed);
+    if (got == 0) return "";
+    if (!buf.empty() && buf.back() == '\0') buf.pop_back();
+    return buf;
+  }
+
   static std::string NormalizePath(std::string_view p) {
+    std::vector<std::string_view> parts;
+    size_t i = 0;
+    while (i < p.size()) {
+      while (i < p.size() && (p[i] == '/' || p[i] == '\\')) ++i;
+      size_t start = i;
+      while (i < p.size() && p[i] != '/' && p[i] != '\\') ++i;
+      if (i == start) break;
+      std::string_view seg = p.substr(start, i - start);
+      if (seg == ".") continue;
+      if (seg == "..") {
+        if (!parts.empty()) parts.pop_back();
+        continue;
+      }
+      parts.push_back(seg);
+    }
     std::string out;
-    out.reserve(p.size());
-    for (char ch : p) {
-      out.push_back(ch == '\\' ? '/' : ch);
-    }
-    while (out.size() >= 2 && out[0] == '.' && out[1] == '/') {
-      out.erase(0, 2);
-    }
-    while (!out.empty() && out[0] == '/') {
-      out.erase(0, 1);
+    for (size_t k = 0; k < parts.size(); ++k) {
+      if (k > 0) out.push_back('/');
+      out.append(parts[k]);
     }
     return out;
   }
@@ -148,6 +160,7 @@ class ResourceZip {
   mz_uint FindIndex(const std::string& name) const {
     if (!initialized_) return kInvalidIndex;
     std::string norm = NormalizePath(name);
+    if (norm.empty()) return kInvalidIndex;
     auto it = exactMap_.find(norm);
     if (it != exactMap_.end()) return it->second;
     std::string base = Basename(norm);
@@ -156,6 +169,7 @@ class ResourceZip {
     return kInvalidIndex;
   }
 
+  mutable std::mutex mu_;
   mutable mz_zip_archive za_{};
   bool initialized_ = false;
   std::vector<uint8_t> archiveBytes_;

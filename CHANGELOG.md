@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.0.1.3
+
+- 同步 OpenCC-Plus v0.0.6.3：優化 `FastJieba::Segment()` 熱路徑：改為邊解碼邊切句（常駐 L1 Cache）、合併 4 個 BMP 查表為單一緊湊 `BmpEntry` struct、移除多餘 `mpStart`/`mpLen` 重建迴圈；演算法與輸出與官方完全一致（雲端單執行緒 `tw2sp_jieba` 實測 581.6 → 505.6 ms，**-13.1%**）。
+- 穩定性強化：`ThreadPool` 以 `std::exception_ptr` 捕捉背景例外並補上 `ncl == 0` 防護；統一抽離 64-bit RAII 讀檔 helper（`ScopedFile` / `_ftelli64` / `ftello`）；`FastJieba` 改用 locale 無關之 `std::from_chars` 並補上 Trie `edgeCount` 溢位檢查；`--in-place` 暫存檔名加入 PID + 時間戳；`ResourceZip` 補上 128 MiB 單檔上限、`..` 路徑正規化與 mutex 保護；CI 固定 `BYVoid/OpenCC` commit。
+- 文件對齊：明確說明 CLI 預設使用全部邏輯核心（`-t <N>` 可指定）、GUI 預設保留 2 條核心（`核心數 − 2`，設定內可切換）以維持介面流暢。
+
 ## v0.0.1.2
 
 - 同步 OpenCC-Plus v0.0.6.2：新增 8 KiB BMP 候選字元 bitmap 跳字，非候選字元整段略過，提升轉換速度；設定視窗新增 Esc 等於取消（不儲存變更直接關閉）。

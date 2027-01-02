@@ -27,26 +27,11 @@ T ReadInt(const char* data, size_t size, size_t& offset) {
 }
 
 std::vector<char> ReadEntireFile(const std::string& path) {
-  FILE* fp = OpenFileUtf8(path, "rb");
-  if (!fp) {
-    throw std::runtime_error("Cannot open file: " + path);
+  std::vector<char> buf;
+  std::string err;
+  if (!ReadEntireFileToBuffer(path, buf, err)) {
+    throw std::runtime_error(err);
   }
-  std::fseek(fp, 0, SEEK_END);
-  long sz = std::ftell(fp);
-  if (sz < 0) {
-    std::fclose(fp);
-    throw std::runtime_error("Cannot stat file: " + path);
-  }
-  std::fseek(fp, 0, SEEK_SET);
-  std::vector<char> buf(static_cast<size_t>(sz));
-  if (sz > 0) {
-    size_t got = std::fread(buf.data(), 1, static_cast<size_t>(sz), fp);
-    if (got != static_cast<size_t>(sz)) {
-      std::fclose(fp);
-      throw std::runtime_error("Failed reading file: " + path);
-    }
-  }
-  std::fclose(fp);
   return buf;
 }
 
@@ -361,6 +346,9 @@ void FastDict::BuildFromDictList(
     std::sort(bn.children.begin(), bn.children.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
     Node n;
+    if (bn.children.size() > UINT16_MAX) {
+      throw std::runtime_error("FastDict trie node exceeds max edge count (65535)");
+    }
     n.edgeStart = static_cast<uint32_t>(edges_.size());
     n.edgeCount = static_cast<uint16_t>(bn.children.size());
     n.dictIdx = bn.dictIdx;

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -118,11 +119,13 @@ size_t FindSmartCutPoint(const ConverterEngine& engine,
         // Avoid splitting "：「" or "：“"
         if ((cp == 0xFF1A || cp == ':') && nextRem > 0) {
           size_t ncl = NextCharLength(data + nextP, nextRem);
-          uint32_t ncp = DecodeCodePoint(data + nextP, ncl);
-          if (ncp == 0x300C || ncp == 0x300E || ncp == 0x201C || ncp == '"') {
-            p += cl;
-            ++chars;
-            continue;
+          if (ncl > 0) {
+            uint32_t ncp = DecodeCodePoint(data + nextP, ncl);
+            if (ncp == 0x300C || ncp == 0x300E || ncp == 0x201C || ncp == '"') {
+              p += cl;
+              ++chars;
+              continue;
+            }
           }
         }
         return nextP;
@@ -200,11 +203,20 @@ class ThreadPool {
       invoker_ = [](void* ptr, size_t taskIdx, WorkerScratch& scratch) {
         (*static_cast<std::remove_reference_t<Fn>*>(ptr))(taskIdx, scratch);
       };
+      firstError_ = nullptr;
       ++epoch_;
     }
     cvStart_.notify_all();
-    std::unique_lock<std::mutex> lock(mu_);
-    cvDone_.wait(lock, [&]() { return remaining_ == 0; });
+    std::exception_ptr rethrow;
+    {
+      std::unique_lock<std::mutex> lock(mu_);
+      cvDone_.wait(lock, [&]() { return remaining_ == 0; });
+      rethrow = firstError_;
+      firstError_ = nullptr;
+    }
+    if (rethrow) {
+      std::rethrow_exception(rethrow);
+    }
   }
 
  private:
@@ -225,14 +237,23 @@ class ThreadPool {
         total = totalTasks_;
       }
 
-      while (true) {
-        size_t idx = nextIdx_.fetch_add(1, std::memory_order_relaxed);
-        if (idx >= total) break;
-        inv(fnPtr, idx, scratch);
+      std::exception_ptr localError;
+      try {
+        while (true) {
+          size_t idx = nextIdx_.fetch_add(1, std::memory_order_relaxed);
+          if (idx >= total) break;
+          inv(fnPtr, idx, scratch);
+        }
+      } catch (...) {
+        localError = std::current_exception();
+        nextIdx_.store(total, std::memory_order_relaxed);
       }
 
       {
         std::lock_guard<std::mutex> lock(mu_);
+        if (localError && !firstError_) {
+          firstError_ = std::move(localError);
+        }
         if (--remaining_ == 0) {
           cvDone_.notify_one();
         }
@@ -253,6 +274,7 @@ class ThreadPool {
   std::atomic<size_t> nextIdx_{0};
   void* currentFn_ = nullptr;
   void (*invoker_)(void*, size_t, WorkerScratch&) = nullptr;
+  std::exception_ptr firstError_;
 };
 
 }  // namespace

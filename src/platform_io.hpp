@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -146,5 +148,67 @@ inline FILE* OpenTempFilePortable() {
 }
 
 #endif
+
+struct FileCloser {
+  void operator()(FILE* fp) const noexcept {
+    if (fp) std::fclose(fp);
+  }
+};
+using ScopedFile = std::unique_ptr<FILE, FileCloser>;
+
+inline int64_t TellFile64(FILE* fp) noexcept {
+#ifdef _WIN32
+  return static_cast<int64_t>(_ftelli64(fp));
+#else
+  return static_cast<int64_t>(::ftello(fp));
+#endif
+}
+
+inline int SeekFile64(FILE* fp, int64_t offset, int origin) noexcept {
+#ifdef _WIN32
+  return _fseeki64(fp, static_cast<__int64>(offset), origin);
+#else
+  return ::fseeko(fp, static_cast<off_t>(offset), origin);
+#endif
+}
+
+inline uint64_t GetCurrentPid() noexcept {
+#ifdef _WIN32
+  return static_cast<uint64_t>(GetCurrentProcessId());
+#else
+  return static_cast<uint64_t>(::getpid());
+#endif
+}
+
+template <typename BufferT>
+inline bool ReadEntireFileToBuffer(const std::string& path, BufferT& out, std::string& errOut) {
+  ScopedFile fp(OpenFileUtf8(path, "rb"));
+  if (!fp) {
+    errOut = "Cannot open file: " + path;
+    return false;
+  }
+  if (SeekFile64(fp.get(), 0, SEEK_END) != 0) {
+    errOut = "Cannot seek file: " + path;
+    return false;
+  }
+  int64_t sz = TellFile64(fp.get());
+  if (sz < 0) {
+    errOut = "Cannot stat file: " + path;
+    return false;
+  }
+  if (SeekFile64(fp.get(), 0, SEEK_SET) != 0) {
+    errOut = "Cannot seek file: " + path;
+    return false;
+  }
+  out.resize(static_cast<size_t>(sz));
+  if (sz > 0) {
+    size_t got = std::fread(out.data(), 1, static_cast<size_t>(sz), fp.get());
+    if (got != static_cast<size_t>(sz)) {
+      errOut = "Failed reading file: " + path;
+      return false;
+    }
+  }
+  return true;
+}
 
 }  // namespace opencc_plus

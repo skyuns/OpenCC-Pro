@@ -22,7 +22,7 @@
 
 namespace {
 
-constexpr const char* kAppVersion = "0.0.1.2";
+constexpr const char* kAppVersion = "0.0.1.3";
 
 enum class OutputMode { Convert, Segmentation, Inspect, Ambiguities };
 
@@ -469,30 +469,47 @@ int main(int argc, char* argv[]) {
       return 1;
     }
 
+    opencc_plus::ScopedFile finOwner;
     FILE* fin = stdin;
     if (!inputPath.empty()) {
-      fin = opencc_plus::OpenFileUtf8(inputPath, "rb");
-      if (!fin) {
+      finOwner.reset(opencc_plus::OpenFileUtf8(inputPath, "rb"));
+      if (!finOwner) {
         std::cerr << "Cannot open input file: " << inputPath << "\n";
         return 1;
       }
+      fin = finOwner.get();
     }
 
+    opencc_plus::ScopedFile foutOwner;
     std::string tempOutPath;
     FILE* fout = stdout;
     if (!outputPath.empty()) {
       if (sameFile) {
-        tempOutPath = outputPath + ".opencc_plus_tmp";
-        fout = opencc_plus::OpenFileUtf8(tempOutPath, "wb");
+        auto tick = static_cast<uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        tempOutPath = outputPath + ".opencc_plus_" +
+                      std::to_string(opencc_plus::GetCurrentPid()) + "_" +
+                      std::to_string(tick) + ".tmp";
+        foutOwner.reset(opencc_plus::OpenFileUtf8(tempOutPath, "wb"));
       } else {
-        fout = opencc_plus::OpenFileUtf8(outputPath, "wb");
+        foutOwner.reset(opencc_plus::OpenFileUtf8(outputPath, "wb"));
       }
-      if (!fout) {
-        if (fin != stdin) std::fclose(fin);
+      if (!foutOwner) {
         std::cerr << "Cannot open output file: " << outputPath << "\n";
         return 1;
       }
+      fout = foutOwner.get();
     }
+
+    struct TempRemover {
+      std::string* path = nullptr;
+      bool armed = true;
+      ~TempRemover() {
+        if (armed && path && !path->empty()) {
+          opencc_plus::RemoveFileUtf8(*path);
+        }
+      }
+    } tempGuard{&tempOutPath, !tempOutPath.empty()};
 
     opencc_plus::StreamStats stats;
     bool lineByLine = (outputMode != OutputMode::Convert);
@@ -576,56 +593,54 @@ int main(int argc, char* argv[]) {
       bool needTranscodeOut = (effectiveOut != opencc_plus::TextEncoding::Utf8);
 
       FILE* convIn = fin;
-      FILE* tmpIn = nullptr;
+      opencc_plus::ScopedFile tmpIn;
       if (needTranscodeIn) {
-        tmpIn = opencc_plus::OpenTempFilePortable();
+        tmpIn.reset(opencc_plus::OpenTempFilePortable());
         if (!tmpIn) throw std::runtime_error("Cannot create temporary input buffer");
-        opencc_plus::TranscodeFileToUtf8(fin, det.encoding, det.bomBytes, tmpIn);
-        std::fseek(tmpIn, 0, SEEK_SET);
-        convIn = tmpIn;
+        opencc_plus::TranscodeFileToUtf8(fin, det.encoding, det.bomBytes, tmpIn.get());
+        std::fseek(tmpIn.get(), 0, SEEK_SET);
+        convIn = tmpIn.get();
       }
 
       FILE* convOut = fout;
-      FILE* tmpOut = nullptr;
+      opencc_plus::ScopedFile tmpOut;
       if (needTranscodeOut) {
-        tmpOut = opencc_plus::OpenTempFilePortable();
+        tmpOut.reset(opencc_plus::OpenTempFilePortable());
         if (!tmpOut) {
-          if (tmpIn) std::fclose(tmpIn);
           throw std::runtime_error("Cannot create temporary output buffer");
         }
-        convOut = tmpOut;
+        convOut = tmpOut.get();
       }
 
       stats = opencc_plus::ConvertStreamParallel(*engine, convIn, convOut, streamOpts);
 
       if (needTranscodeOut) {
-        std::fflush(tmpOut);
-        std::fseek(tmpOut, 0, SEEK_SET);
+        std::fflush(tmpOut.get());
+        std::fseek(tmpOut.get(), 0, SEEK_SET);
         bool writeBom = (toEnc == opencc_plus::TextEncoding::Same) ? det.hasBom
                         : (effectiveOut == opencc_plus::TextEncoding::Utf16Le ||
                            effectiveOut == opencc_plus::TextEncoding::Utf16Be);
-        opencc_plus::TranscodeFileFromUtf8(tmpOut, effectiveOut, writeBom, fout);
-        std::fclose(tmpOut);
+        opencc_plus::TranscodeFileFromUtf8(tmpOut.get(), effectiveOut, writeBom, fout);
+        tmpOut.reset();
       }
-      if (tmpIn) std::fclose(tmpIn);
+      tmpIn.reset();
     } else {
       stats = opencc_plus::ConvertStreamParallel(*engine, fin, fout, streamOpts);
     }
 
     bool writeErr = (std::ferror(fout) != 0);
     if (std::fflush(fout) != 0) writeErr = true;
-    if (fin != stdin) std::fclose(fin);
-    if (fout != stdout) {
-      if (std::fclose(fout) != 0) writeErr = true;
+    finOwner.reset();
+    if (foutOwner) {
+      FILE* rawOut = foutOwner.release();
+      if (std::fclose(rawOut) != 0) writeErr = true;
     }
 
     if (writeErr) {
-      if (!tempOutPath.empty()) {
-        opencc_plus::RemoveFileUtf8(tempOutPath);
-      }
       throw std::runtime_error("Write failed for output file: " +
                                (outputPath.empty() ? std::string("stdout") : outputPath));
     }
+    tempGuard.armed = false;
 
     if (!tempOutPath.empty()) {
       if (!opencc_plus::RenameFileReplaceUtf8(tempOutPath, outputPath)) {

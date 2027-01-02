@@ -30,23 +30,11 @@ std::string JoinPath(const std::string& dir, const std::string& file) {
 }
 
 std::string ReadTextFile(const std::string& path) {
-  FILE* fp = OpenFileUtf8(path, "rb");
-  if (!fp) {
-    throw std::runtime_error("Cannot open file: " + path);
-  }
-  std::fseek(fp, 0, SEEK_END);
-  long sz = std::ftell(fp);
-  std::fseek(fp, 0, SEEK_SET);
   std::string out;
-  if (sz > 0) {
-    out.resize(static_cast<size_t>(sz));
-    size_t got = std::fread(out.data(), 1, static_cast<size_t>(sz), fp);
-    if (got != static_cast<size_t>(sz)) {
-      std::fclose(fp);
-      throw std::runtime_error("Failed reading file: " + path);
-    }
+  std::string err;
+  if (!ReadEntireFileToBuffer(path, out, err)) {
+    throw std::runtime_error(err);
   }
-  std::fclose(fp);
   return out;
 }
 
